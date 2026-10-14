@@ -24,7 +24,6 @@ import("core.base.semver")
 import("lib.detect.find_tool")
 import("private.action.require.impl.packagenv")
 import("private.action.require.impl.install_packages")
-import(".filter")
 import(".batchcmds")
 
 -- check makensis, we need check some plugins
@@ -216,15 +215,6 @@ function _get_launcher_installcmds(package)
     return table.concat(cmdstrs, "\n  ")
 end
 
--- get value and filter it
-function _get_filter_value(package, name)
-    local value = package:get(name)
-    if type(value) == "string" then
-        value = filter.handle(value, package)
-    end
-    return value
-end
-
 -- get target file path
 function _get_target_filepath(package)
     local targetfile
@@ -260,15 +250,12 @@ function _get_specvars(package)
     specvars.PACKAGE_UNINSTALLCMDS = function ()
         return _get_uninstallcmds(package)
     end
-    specvars.PACKAGE_NSIS_DISPLAY_ICON = function ()
-        local iconpath = _get_filter_value(package, "nsis_displayicon")
-        if iconpath then
-            iconpath = path.join(package:installdir(), iconpath)
+    specvars.PACKAGE_DISPLAYICON = function ()
+        local displayicon = package:displayicon()
+        if displayicon then
+            displayicon = _translate_filepath(package, displayicon)
         end
-        if not iconpath then
-            iconpath = _get_target_filepath(package) or ""
-        end
-        return _nsis_path(_translate_filepath(package, iconpath))
+        return _nsis_path(displayicon or "")
     end
 
     -- install sections
