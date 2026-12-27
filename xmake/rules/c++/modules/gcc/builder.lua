@@ -46,15 +46,29 @@ function _make_headerunitflags(target, headerunit_mapper, headerunit)
                      module_headerflag .. headertype})
 end
 
+-- Use the import spelling so GCC retains the include-search position for include_next.
+-- @see https://github.com/xmake-io/xmake/issues/7880
+function _get_headerunit_sourcefile(module)
+    if module.method == "include-angle" then
+        return module.lookupname or path.filename(module.sourcefile)
+    end
+    return path.filename(module.sourcefile)
+end
+
+-- GCC mapper keys distinguish relative header paths from named modules with ./.
+function _get_headerunit_mappername(sourcefile)
+    return path.is_absolute(sourcefile) and sourcefile or path.join("./", sourcefile)
+end
+
 -- do compile
 function _compile(target, flags, module, opt)
 
     opt = opt or {}
-    local sourcefile = opt.headerunit and path.filename(module.sourcefile) or module.sourcefile
+    local sourcefile = opt.headerunit and _get_headerunit_sourcefile(module) or module.sourcefile
     local outputfile = opt.headerunit and module.bmifile or module.objectfile
     local dryrun = option.get("dry-run")
     local compinst = target:compiler("cxx")
-    local compflags = compinst:compflags({sourcefile = sourcefile, target = target, sourcekind = "cxx"})
+    local compflags = compinst:compflags({sourcefile = module.sourcefile, target = target, sourcekind = "cxx"})
     flags = table.join(compflags or {}, flags or {})
 
     -- trace
@@ -83,10 +97,10 @@ end
 -- do compile for batchcmds
 -- @note we need to use batchcmds:compilev to translate paths in compflags for generator, e.g. -Ixx
 function _batchcmds_compile(batchcmds, target, flags, module, opt)
-    local sourcefile = opt.headerunit and path.filename(module.sourcefile) or module.sourcefile
+    local sourcefile = opt.headerunit and _get_headerunit_sourcefile(module) or module.sourcefile
     local outputfile = opt.headerunit and module.bmifile or module.objectfile
     local compinst = target:compiler("cxx")
-    local compflags = compinst:compflags({sourcefile = sourcefile, target = target, sourcekind = "cxx"})
+    local compflags = compinst:compflags({sourcefile = module.sourcefile, target = target, sourcekind = "cxx"})
     flags = table.join("-c", compflags or {}, flags or {}, {"-o", outputfile, sourcefile})
 
     -- trace
@@ -115,14 +129,24 @@ function _module_map_cachekey(target)
     return target:fullname() .. "module_mapper" .. (mode or "")
 end
 
+-- write the mapper file only if its content has changed
+--
+-- the mapper file is recorded as a dependency of the object files by the compiler depfiles,
+-- so we must not rewrite it with the same content, otherwise the new mtime will make all
+-- dependent object files be rebuilt, e.g. after running project generators.
+function _write_mapper_file_if_changed(mapper_path, mapper_content)
+    if not os.isfile(mapper_path) or io.readfile(mapper_path, {encoding = "binary"}) ~= mapper_content then
+        io.writefile(mapper_path, mapper_content, {encoding = "binary"})
+    end
+end
+
 -- generate a module mapper file for build a headerunit
 function _generate_headerunit_modulemapper_file(target, headerunit)
     local mapper_path = _get_modulemapper_file(target, headerunit)
-    local mapper_file = io.open(mapper_path, "wb")
-    mapper_file:write("$root " .. path.directory(headerunit.sourcefile) .. "\n")
-    mapper_file:write(mapper_file, path.unix(headerunit.sourcefile) .. " " .. path.unix(path.absolute(headerunit.bmifile)) .. "\n")
-    mapper_file:write("\n")
-    mapper_file:close()
+    local sourcefile = _get_headerunit_mappername(headerunit.sourcefile)
+    local mapper_content = "$root " .. path.directory(headerunit.sourcefile) .. "\n" ..
+                           path.unix(sourcefile) .. " " .. path.unix(path.absolute(headerunit.bmifile)) .. "\n\n"
+    _write_mapper_file_if_changed(mapper_path, mapper_content)
     return mapper_path
 end
 
@@ -142,7 +166,7 @@ function _get_maplines(target, module)
         local mapline
         local name = dep_name
         if dep_module_mapped.headerunit then
-            name = dep_module_mapped.method == "include-angle" and dep_module_mapped.sourcefile or path.join("./", path.directory(module.sourcefile), dep_name)
+            name = dep_module_mapped.method == "include-angle" and _get_headerunit_mappername(dep_module_mapped.sourcefile) or path.join("./", path.directory(module.sourcefile), dep_name)
         end
         mapline = path.unix(name) .. " " .. path.unix(path.absolute(dep_module_mapped.bmifile))
         table.insert(maplines, mapline)
@@ -159,7 +183,8 @@ function _get_maplines(target, module)
 end
 
 function _get_modulemapper_file(target, module)
-    return path.join(os.tmpdir(), hash.md5(bytes(target:fullname() .. "/" .. module.sourcefile)), path.filename(module.sourcefile) .. ".mapper.txt")
+    local mapper_name = hash.md5(bytes(target:fullname() .. "/" .. module.sourcefile)) .. ".mapper.txt"
+    return path.join(target:autogendir(), "gcc", "module-mapper", mapper_name)
 end
 
 -- generate a module mapper file for build a module
@@ -170,18 +195,13 @@ end
 function _generate_modulemapper_file(target, module)
     local maplines = _get_maplines(target, module)
     local mapper_path = _get_modulemapper_file(target, module)
-    if os.isfile(mapper_path) then
-        os.rm(mapper_path)
-    end
     local mapper_content = {}
     table.insert(mapper_content, "$root " .. path.unix(os.projectdir()))
     for _, mapline in ipairs(maplines) do
         table.insert(mapper_content, mapline)
     end
     mapper_content = table.concat(mapper_content, "\n") .. "\n"
-    if not os.isfile(mapper_path) or io.readfile(mapper_path, {encoding = "binary"}) ~= mapper_content then
-        io.writefile(mapper_path, mapper_content, {encoding = "binary"})
-    end
+    _write_mapper_file_if_changed(mapper_path, mapper_content)
     return mapper_path
 end
 
@@ -197,7 +217,7 @@ function make_module_job(target, module, opt)
     local module_mapper
     if module.deps then
         module_mapper = _get_modulemapper_file(target, module)
-        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
+        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {{module_mapperflag .. module_mapper}}}})
     end
 
     local build = should_build(target, module)
@@ -249,7 +269,7 @@ function make_module_buildcmds(target, batchcmds, module, opt)
     local module_mapper
     if module.deps then
         module_mapper = _get_modulemapper_file(target, module)
-        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {module_mapperflag .. module_mapper}}})
+        target:fileconfig_add(module.sourcefile, {force = {cxxflags = {{module_mapperflag .. module_mapper}}}})
     end
 
     -- generate and append module mapper file

@@ -18,6 +18,8 @@
 -- @file        itemgroups.lua
 --
 
+import("rules.csharp.references", {alias = "get_references", rootdir = os.programdir()})
+
 -- normalize path to relative and use forward slashes
 function _normalize_relative(fromdir, targetpath)
     local relpath = path.relative(targetpath, fromdir) or targetpath
@@ -109,7 +111,7 @@ function _collect_nuget_references(context)
     return references
 end
 
--- register all item group entries (Compile, ProjectReference, PackageReference)
+-- register all item group entries (Compile, ProjectReference, Reference, PackageReference)
 function main()
     local entries = {}
     local function register(entry)
@@ -137,6 +139,23 @@ function main()
             local items = {}
             for _, reffile in ipairs(_collect_project_references(context)) do
                 table.insert(items, {attrs = {Include = reffile}})
+            end
+            return items
+        end
+    })
+
+    register({
+        kind = "item",
+        group = "reference",
+        xml = "Reference",
+        resolve_items = function (context)
+            local items = {}
+            for _, refinfo in ipairs(get_references(context.target)) do
+                local item = {attrs = {Include = refinfo.name}}
+                if refinfo.assemblyfile then
+                    item.children = {{xml = "HintPath", value = _normalize_relative(context.csprojdir, refinfo.assemblyfile)}}
+                end
+                table.insert(items, item)
             end
             return items
         end

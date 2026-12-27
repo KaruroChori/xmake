@@ -38,7 +38,7 @@ function import_implementation_of(target, name)
     local cachekey = tostring(target)
     local implementation = memcache():get2(name, cachekey)
     if implementation == nil then
-        if target:has_tool("cxx", "clang", "clangxx", "clang_cl") then
+        if target:has_tool("cxx", "clang", "clangxx", "clang_cl", "emcc", "emxx") then
             implementation = import("clang." .. name, {anonymous = true})
         elseif target:has_tool("cxx", "gcc", "gxx") then
             implementation = import("gcc." .. name, {anonymous = true})
@@ -46,7 +46,7 @@ function import_implementation_of(target, name)
             implementation = import("msvc." .. name, {anonymous = true})
         else
             local _, toolname = target:tool("cxx")
-            raise("compiler(%s): does not implementation c++ module!", toolname)
+            raise("compiler(%s): does not implement C++ module support!", toolname)
         end
         memcache():set2(name, cachekey, implementation)
     end
@@ -125,7 +125,7 @@ function strip_flags(target, flags, opt)
 
     local strippeable_flags, splitted_strippeable_flags
     if not opt.requiresonly then
-        strippeable_flags, splitted_strippeable_flags =  _support(target).strippeable_flags()
+        strippeable_flags, splitted_strippeable_flags =  _support(target).strippeable_flags(target)
         if opt and opt.strip_defines then
             table.join2(splitted_strippeable_flags, {"D", "U"})
         end
@@ -150,12 +150,13 @@ function strip_flags(target, flags, opt)
             strip = true
             strip_next_flag = false
         else
+            local test_flag = flag:startswith("/clang:") and flag:sub(8) or flag
             for _, _flag in ipairs(strippeable_flags) do
-                if (flag == "/" .. _flag) or (flag == "--" .. _flag) or (flag == "-" .. _flag) then
+                if (test_flag == "/" .. _flag) or (test_flag == "--" .. _flag) or (test_flag == "-" .. _flag) then
                     strip = true
-                    strip_next_flag = splitted_strippeable_flags_set:has(flag)
+                    strip_next_flag = splitted_strippeable_flags_set:has(test_flag)
                     break
-                elseif flag:startswith("/" .. _flag) or flag:startswith("--" .. _flag) or flag:startswith("-" .. _flag) then
+                elseif test_flag:startswith("/" .. _flag) or test_flag:startswith("--" .. _flag) or test_flag:startswith("-" .. _flag) then
                     strip = true
                     break
                 end
@@ -343,7 +344,9 @@ function find_quote_header_file(sourcefile, file)
 end
 
 function find_angle_header_file(target, file)
-    local headerpaths = _support(target).toolchain_includedirs(target)
+    -- Keep project include paths out of the toolchain's shared directory cache.
+    -- @see https://github.com/xmake-io/xmake/issues/7880
+    local headerpaths = table.clone(_support(target).toolchain_includedirs(target))
     for _, dep in ipairs(target:orderdeps()) do
         local includedirs = table.join(dep:get("sysincludedirs") or {}, dep:get("includedirs") or {})
         table.join2(headerpaths, includedirs)
@@ -391,16 +394,41 @@ end
 -- get the localcache key of the given target
 --
 -- @note the cached entries hold the bmifile and the objectfile paths of the modules,
--- and those are mode dependent, while the cache file is not: it lives in
--- `.xmake/<plat>/<arch>/cache`, which has no mode in its path. so the mode belongs in
--- the key, otherwise a build picks up the artifacts which the other mode recorded and
--- writes its objects into the directory of that mode
+-- and those depend on target plat/arch, mode, autogendir, objectdir, and compiler, while
+-- the cache file lives in `.xmake/<host>/<host_arch>/cache`.
 --
 -- @see https://github.com/xmake-io/xmake/issues/7785
 --
 function cachekey(target)
     local mode = config.mode()
-    return mode and (target:fullname() .. "/" .. mode) or target:fullname()
+    local plat = target:plat()
+    local arch = target:arch()
+    local autogendir = target:autogendir()
+    local objectdir = target:objectdir()
+    local program, toolname = target:tool("cxx")
+    local key = target:fullname()
+    if autogendir then
+        key = key .. "/" .. autogendir
+    end
+    if objectdir then
+        key = key .. "/" .. objectdir
+    end
+    if plat then
+        key = key .. "/" .. plat
+    end
+    if arch then
+        key = key .. "/" .. arch
+    end
+    if mode then
+        key = key .. "/" .. mode
+    end
+    if program then
+        key = key .. "/" .. program
+    end
+    if toolname then
+        key = key .. "/" .. toolname
+    end
+    return key
 end
 
 -- get modules cache directory

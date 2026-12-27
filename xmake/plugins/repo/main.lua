@@ -88,11 +88,25 @@ end
 -- update repositories
 function _update()
 
+    -- get all repositories (local first)
+    local name = option.get("name")
+    local repos = table.join(repository.repositories({global = false}), repository.repositories({global = true}))
+    if name then
+        local selected
+        for _, repo in ipairs(repos) do
+            if repo:name() == name then
+                selected = repo
+                break
+            end
+        end
+        assert(selected, "repository(%s) not found!", name)
+        repos = {selected}
+    end
+
     -- enter environment
     environment.enter()
 
     -- trace
-    local name = option.get("name")
     if name then
         cprintf("updating repository ${bright}%s${clear} .. ", name)
     else
@@ -105,17 +119,6 @@ function _update()
     -- create a pull task
     local task = function ()
 
-        -- get all repositories (local first)
-        local repos = table.join(repository.repositories({global = false}), repository.repositories({global = true}))
-        if name then
-            for _, repo in ipairs(repos) do
-                if repo:name() == name then
-                    repos = {repo}
-                    break
-                end
-            end
-        end
-
         -- pull all repositories
         local pulled = {}
         for _, repo in ipairs(repos) do
@@ -127,14 +130,16 @@ function _update()
                 if os.isdir(repo:url()) or git.support.repository_gitdir(repodir) then
                     -- only update the local repository with the remote url
                     if not os.isdir(repo:url()) then
-                        -- check and update remote URL if it differs from repo:url()
+                        -- Resolve the mirror for updates too. Using repo:url() here would
+                        -- replace a mirrored origin with the original URL and bypass pac.lua.
+                        local remoteurl = proxy.mirror(repo:url()) or repo:url()
+                        -- check and update remote URL if it differs from the effective remote
                         local current_url = git.remote.get_url({repodir = repodir})
-                        local expected_url = repo:url()
-                        if current_url ~= expected_url then
-                            vprint("updating remote URL for repository(%s): %s -> %s", repo:name(), current_url or "<none>", expected_url)
-                            git.remote.set_url(expected_url, {repodir = repodir})
+                        if current_url ~= remoteurl then
+                            vprint("updating remote URL for repository(%s): %s -> %s", repo:name(), current_url or "<none>", remoteurl)
+                            git.remote.set_url(remoteurl, {repodir = repodir})
                         end
-                        vprint("pulling repository(%s): %s to %s ..", repo:name(), repo:url(), repodir)
+                        vprint("pulling repository(%s): %s to %s ..", repo:name(), remoteurl, repodir)
                         git.reset({verbose = option.get("verbose"), repodir = repodir, hard = true})
                         git.pull({verbose = option.get("verbose"), branch = repo:branch(), repodir = repodir, force = true})
                         io.save(path.join(repodir, "updated"), {})

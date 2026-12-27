@@ -108,6 +108,14 @@
 --   csharp.disable_implicit_framework_references        - DisableImplicitFrameworkReferences
 --   csharp.generate_target_framework_attribute          - GenerateTargetFrameworkAttribute
 --
+-- References:
+--   prebuilt assemblies that are neither NuGet packages nor xmake targets are referenced with
+--   add_links/add_linkdirs, the same as native libraries, e.g.
+--
+--     add_linkdirs("lib")
+--     add_links("MyLib")                  -- lib/MyLib.dll, <Reference> with <HintPath>
+--     add_links("System.Windows.Forms")   -- not found in linkdirs, <Reference> resolved by MSBuild
+--
 -- Custom Properties (for arbitrary csproj properties not listed above):
 --   csharp.properties                                   - add custom <PropertyGroup> entries, format: "Name=Value"
 --                                                         e.g. set_values("csharp.properties", "MyProp=value", "AnotherProp=value2")

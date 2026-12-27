@@ -51,6 +51,8 @@ function policy.policies()
             ["build.across_targets_in_parallel"]  = {description = "Enable compile the source files for each target in parallel.", default = true, type = "boolean"},
             -- Merge archive intead of linking for all dependent targets
             ["build.merge_archive"]               = {description = "Enable merge archive intead of linking for all dependent targets.", default = false, type = "boolean"},
+            -- Enable Qt automoc
+            ["build.qt.automoc"]                  = {description = "Enable automatic detection and MOC processing for headers containing Qt macros.", default = false, type = "boolean"},
             -- C/C++ build cache
             ["build.ccache"]                      = {description = "Enable C/C++ build cache.", type = "boolean"},
             -- Use global storage if build.ccache is enabled
@@ -204,6 +206,8 @@ function policy.policies()
             ["test.stop_on_first_failure"]        = {description = "Stop to test on the first failure", default = false, type = "boolean"},
             -- Return zero as exit code on failure
             ["test.return_zero_on_failure"]       = {description = "Return zero as the exit code on failure", default = false, type = "boolean"},
+            -- Respect target default setting when running tests
+            ["test.respect_default"]              = {description = "Respect target default setting when running tests", default = false, type = "boolean"},
             -- Show diagnosis info for checking build dependencies
             ["diagnosis.check_build_deps"]        = {description = "Show diagnosis info for checking build dependencies", default = false, type = "boolean"},
             -- Set the network mode, e.g. public/private

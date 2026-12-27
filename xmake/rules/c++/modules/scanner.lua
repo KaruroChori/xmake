@@ -127,6 +127,8 @@ function _parse_moduleinfo(target, moduleinfo)
                 module.method = provide["lookup-method"] or "by-name"
 
                 if module.headerunit then
+                    -- Retain the import spelling before canonical header units are named by path.
+                    module.lookupname = module.name
                     local key = support.get_headerunit_key(target, module.sourcefile)
                     module.key = key
                 end
@@ -323,7 +325,7 @@ function _are_flags_compatible(target, other, sourcefile)
 
     -- strip unrelevent flags
     flags1 = support.strip_flags(target, flags1, {strip_defines = strip_defines})
-    flags2 = support.strip_flags(target, flags2, {strip_defines = strip_defines})
+    flags2 = support.strip_flags(other, flags2, {strip_defines = strip_defines})
 
     if #flags1 ~= #flags2 then
         return false
@@ -464,7 +466,11 @@ function _do_computedag(target, modules, sourcebatch)
             cxx_sourcebatch.dependfiles = {}
             cxx_sourcebatch.objectfiles = {}
             for _, sourcefile in ipairs(sourcebatch.sourcefiles) do
-                if not support.has_module_extension(sourcefile) then
+                -- Dependency implementation units are already compiled into the library,
+                -- and reused sources get their objects from the owning target.
+                if not support.has_module_extension(sourcefile) and
+                   not support.is_bmionly(target, sourcefile) and
+                   not support.is_reused(target, sourcefile) then
                     local module = modules[sourcefile]
                     local insert = true
                     if module then
